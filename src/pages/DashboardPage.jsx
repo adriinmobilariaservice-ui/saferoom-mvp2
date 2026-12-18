@@ -32,7 +32,6 @@ export default function DashboardPage() {
   const [newFolderName, setNewFolderName] = useState('');
   const [creating, setCreating] = useState(false);
 
-  // Dati agenzia per la barra laterale destra
   const [agencyName, setAgencyName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -419,7 +418,6 @@ export default function DashboardPage() {
                 </div>
               </div>
 
-              {/* Dati Agenzia e Logo per la barra laterale destra */}
               <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
                 <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
                   Dati Agenzia (visibili nella barra laterale)
@@ -593,9 +591,6 @@ export default function DashboardPage() {
           </div>
         </div>
       )}
-    </div>
-  );
-}
     </div>
   );
 }
