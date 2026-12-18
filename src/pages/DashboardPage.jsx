@@ -12,6 +12,7 @@ import {
   LogOut,
   FolderPlus,
   X,
+  ImagePlus,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { ROOM_TEMPLATES, generateToken } from '../lib/templates';
@@ -31,12 +32,22 @@ export default function DashboardPage() {
   const [newFolderName, setNewFolderName] = useState('');
   const [creating, setCreating] = useState(false);
 
+  // Dati agenzia per la barra laterale destra
+  const [agencyName, setAgencyName] = useState('');
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [contactPerson, setContactPerson] = useState('');
+  const [logoUrl, setLogoUrl] = useState('');
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+
   useEffect(() => {
     supabase.auth.getUser().then(({ data: { user } }) => {
       if (!user) {
         navigate('/');
       } else {
         setUser(user);
+        setAgencyName(user.user_metadata?.agency_name || '');
+        setEmail(user.email || '');
         fetchRooms(user.id);
       }
     });
@@ -88,6 +99,33 @@ export default function DashboardPage() {
     setFolders(folders.filter((_, i) => i !== idx));
   };
 
+  const handleLogoUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file || !user) return;
+    setUploadingLogo(true);
+
+    try {
+      const ext = file.name.split('.').pop()?.toLowerCase() || 'png';
+      const path = `${user.id}/logo_${Date.now()}.${ext}`;
+
+      const { error: uploadError } = await supabase.storage
+        .from('agency-logos')
+        .upload(path, file, { upsert: true });
+
+      if (uploadError) throw uploadError;
+
+      const { data: publicUrlData } = supabase.storage
+        .from('agency-logos')
+        .getPublicUrl(path);
+
+      setLogoUrl(publicUrlData.publicUrl);
+    } catch (err) {
+      alert('Errore caricamento logo: ' + err.message);
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
   const handleCreateRoom = async (e) => {
     e.preventDefault();
     if (!title.trim() || folders.length === 0) return;
@@ -105,7 +143,11 @@ export default function DashboardPage() {
           title: title.trim(),
           token,
           expires_at: expiresAt.toISOString(),
-          agency_name: user.user_metadata?.agency_name || 'Studio Professionale',
+          agency_name: agencyName.trim() || user.user_metadata?.agency_name || 'Studio Professionale',
+          phone: phone.trim() || null,
+          email: email.trim() || null,
+          contact_person: contactPerson.trim() || null,
+          logo_url: logoUrl.trim() || null,
         })
         .select()
         .single();
@@ -225,22 +267,31 @@ export default function DashboardPage() {
                 >
                   <div>
                     <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <h3 className="font-bold text-lg text-slate-900">{room.title}</h3>
-                        <div className="flex items-center gap-2 mt-1 text-xs">
-                          <span
-                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-medium ${
-                              isExpired
-                                ? 'bg-red-100 text-red-700'
-                                : 'bg-emerald-50 text-emerald-700'
-                            }`}
-                          >
-                            <Clock className="w-3.5 h-3.5" />
-                            {isExpired ? 'Scaduta' : `Scade tra ${daysLeft} giorni`}
-                          </span>
-                          <span className="text-slate-400">
-                            {room.folders?.length || 0} cartelle
-                          </span>
+                      <div className="flex items-start gap-3">
+                        {room.logo_url && (
+                          <img
+                            src={room.logo_url}
+                            alt={room.agency_name || 'Logo'}
+                            className="w-10 h-10 rounded-full object-contain border border-slate-200 bg-white p-0.5 shrink-0"
+                          />
+                        )}
+                        <div>
+                          <h3 className="font-bold text-lg text-slate-900">{room.title}</h3>
+                          <div className="flex items-center gap-2 mt-1 text-xs">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-medium ${
+                                isExpired
+                                  ? 'bg-red-100 text-red-700'
+                                  : 'bg-emerald-50 text-emerald-700'
+                              }`}
+                            >
+                              <Clock className="w-3.5 h-3.5" />
+                              {isExpired ? 'Scaduta' : `Scade tra ${daysLeft} giorni`}
+                            </span>
+                            <span className="text-slate-400">
+                              {room.folders?.length || 0} cartelle
+                            </span>
+                          </div>
                         </div>
                       </div>
 
@@ -368,6 +419,91 @@ export default function DashboardPage() {
                 </div>
               </div>
 
+              {/* Dati Agenzia e Logo per la barra laterale destra */}
+              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  Dati Agenzia (visibili nella barra laterale)
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Nome Agenzia
+                    </label>
+                    <input
+                      type="text"
+                      value={agencyName}
+                      onChange={(e) => setAgencyName(e.target.value)}
+                      placeholder="Es. Milano Casa"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Consulente / Referente
+                    </label>
+                    <input
+                      type="text"
+                      value={contactPerson}
+                      onChange={(e) => setContactPerson(e.target.value)}
+                      placeholder="Es. Marco Ferrari"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Telefono
+                    </label>
+                    <input
+                      type="text"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+39 02 1234567"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-600 mb-1">
+                      Email
+                    </label>
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="info@agenzia.it"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3 pt-1">
+                  {logoUrl ? (
+                    <img
+                      src={logoUrl}
+                      alt="Anteprima logo"
+                      className="w-11 h-11 rounded-full object-contain border border-slate-200 bg-white p-1 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-11 h-11 rounded-full bg-white border border-slate-200 flex items-center justify-center text-slate-400 shrink-0">
+                      <ImagePlus className="w-5 h-5" />
+                    </div>
+                  )}
+                  <label className="flex-1 cursor-pointer border border-slate-300 hover:bg-white rounded-xl py-2 px-3 text-xs font-semibold text-slate-700 text-center bg-white/80">
+                    {uploadingLogo ? 'Caricamento logo...' : 'Carica logo agenzia (opzionale)'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      disabled={uploadingLogo}
+                      onChange={handleLogoUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-sm font-semibold text-slate-700 mb-2">
                   Cartelle della stanza e protezione PIN
@@ -447,7 +583,7 @@ export default function DashboardPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={creating}
+                  disabled={creating || uploadingLogo}
                   className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold disabled:opacity-50"
                 >
                   {creating ? 'Creazione...' : 'Genera Stanza e Link'}
@@ -457,6 +593,9 @@ export default function DashboardPage() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
     </div>
   );
 }
