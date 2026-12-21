@@ -66,7 +66,6 @@ export default function PublicRoomPage() {
       const selectFields = `
         id,
         title,
-        slug,
         owner_name,
         owner_phone,
         owner_email,
@@ -89,21 +88,11 @@ export default function PublicRoomPage() {
         )
       `;
 
-      let { data, error } = await supabase
+      const { data, error } = await supabase
         .from('rooms')
         .select(selectFields)
         .eq('id', slugOrId)
         .maybeSingle();
-
-      if (!data && !error) {
-        const bySlug = await supabase
-          .from('rooms')
-          .select(selectFields)
-          .eq('slug', slugOrId)
-          .maybeSingle();
-        data = bySlug.data;
-        error = bySlug.error;
-      }
 
       if (error) throw error;
       if (!data) {
