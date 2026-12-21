@@ -1,656 +1,613 @@
-import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import {
-  ShieldCheck,
-  Plus,
-  Copy,
-  Check,
-  ExternalLink,
-  Trash2,
-  Lock,
-  Clock,
-  LogOut,
-  FolderPlus,
-  X,
-  ImagePlus,
-} from 'lucide-react';
-import { supabase } from '../lib/supabase';
-import { ROOM_TEMPLATES, generateToken } from '../lib/templates';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useParams } from 'react-router-dom';
+import { supabase } from '../lib/supabaseClient';
 
-export default function DashboardPage() {
-  const navigate = useNavigate();
-  const [user, setUser] = useState(null);
-  const [rooms, setRooms] = useState([]);
+const STORAGE_BUCKET = 'documenti';
+
+function formatBytes(bytes) {
+  if (!bytes && bytes !== 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatDate(iso) {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleDateString('it-IT');
+  } catch {
+    return '';
+  }
+}
+
+export default function PublicRoomPage() {
+  const { slugOrId } = useParams();
+  const fileInputRef = useRef(null);
+
+  const [room, setRoom] = useState(null);
+  const [folders, setFolders] = useState([]);
+  const [selectedFolderId, setSelectedFolderId] = useState(null);
+  const [role, setRole] = useState('Cliente');
+  const [unlockedFolders, setUnlockedFolders] = useState({});
+  const [pinInput, setPinInput] = useState('');
+  const [pinError, setPinError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [copiedId, setCopiedId] = useState(null);
+  const [uploading, setUploading] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [toastMsg, setToastMsg] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
 
-  const [showModal, setShowModal] = useState(false);
-  const [title, setTitle] = useState('');
-  const [templateKey, setTemplateKey] = useState('immobiliare');
-  const [days, setDays] = useState(180);
-  const [folders, setFolders] = useState(ROOM_TEMPLATES.immobiliare.folders);
-  const [newFolderName, setNewFolderName] = useState('');
-  const [creating, setCreating] = useState(false);
+  const showToast = useCallback((msg) => {
+    setToastMsg(msg);
+    window.clearTimeout(showToast._t);
+    showToast._t = window.setTimeout(() => setToastMsg(''), 3200);
+  }, []);
 
-  const [agencyName, setAgencyName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [email, setEmail] = useState('');
-  const [contactPerson, setContactPerson] = useState('');
-  const [logoUrl, setLogoUrl] = useState('');
-  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const fetchRoomData = useCallback(async () => {
+    if (!slugOrId) return;
+    setLoading(true);
+    setErrorMsg('');
+
+    try {
+      const selectFields = `
+        id,
+        title,
+        slug,
+        owner_name,
+        owner_phone,
+        owner_email,
+        consultant_name,
+        logo_url,
+        expires_at,
+        folders (
+          id,
+          name,
+          pin_protected,
+          pin_code,
+          position,
+          room_files (
+            id,
+            folder_id,
+            file_name,
+            storage_path,
+            file_size,
+            uploaded_by,
+            created_at
+          )
+        )
+      `;
+
+      let { data, error } = await supabase
+        .from('rooms')
+        .select(selectFields)
+        .eq('id', slugOrId)
+        .maybeSingle();
+
+      if (!data && !error) {
+        const bySlug = await supabase
+          .from('rooms')
+          .select(selectFields)
+          .eq('slug', slugOrId)
+          .maybeSingle();
+        data = bySlug.data;
+        error = bySlug.error;
+      }
+
+      if (error) throw error;
+      if (!data) {
+        setErrorMsg('Stanza non trovata o non più disponibile.');
+        setRoom(null);
+        setFolders([]);
+        return;
+      }
+
+      const sortedFolders = [...(data.folders || [])].sort(
+        (a, b) => (a.position ?? 0) - (b.position ?? 0)
+      );
+
+      setRoom(data);
+      setFolders(sortedFolders);
+      setSelectedFolderId((prev) =>
+        prev && sortedFolders.some((f) => f.id === prev)
+          ? prev
+          : sortedFolders[0]?.id ?? null
+      );
+    } catch (err) {
+      setErrorMsg(err?.message || 'Errore durante il caricamento della stanza.');
+    } finally {
+      setLoading(false);
+    }
+  }, [slugOrId]);
 
   useEffect(() => {
-    supabase.auth.getUser().then(({ data: { user } }) => {
-      if (!user) {
-        navigate('/');
-      } else {
-        setUser(user);
-        setAgencyName(user.user_metadata?.agency_name || '');
-        setEmail(user.email || '');
-        fetchRooms(user.id);
-      }
-    });
-  }, [navigate]);
+    fetchRoomData();
+  }, [fetchRoomData]);
 
-  const fetchRooms = async (userId) => {
-    setLoading(true);
-    const { data, error } = await supabase
-      .from('rooms')
-      .select('*, folders(id, name, pin_protected, room_files(id))')
-      .eq('owner_id', userId)
-      .order('created_at', { ascending: false });
+  const selectedFolder = useMemo(
+    () => folders.find((f) => f.id === selectedFolderId) || null,
+    [folders, selectedFolderId]
+  );
 
-    if (!error && data) {
-      setRooms(data);
-    }
-    setLoading(false);
-  };
+  const isFolderUnlocked = useCallback(
+    (folder) => {
+      if (!folder) return false;
+      if (!folder.pin_protected || role === 'Consulente') return true;
+      return Boolean(unlockedFolders[folder.id]);
+    },
+    [role, unlockedFolders]
+  );
 
-  const handleTemplateChange = (key) => {
-    setTemplateKey(key);
-    const tpl = ROOM_TEMPLATES[key];
-    setDays(tpl.defaultDays);
-    setFolders(tpl.folders.map((f) => ({ ...f })));
-  };
+  const totalFolders = folders.length;
+  const completedFolders = useMemo(
+    () =>
+      folders.filter(
+        (f) => Array.isArray(f.room_files) && f.room_files.length > 0
+      ).length,
+    [folders]
+  );
+  const progressPct =
+    totalFolders > 0 ? Math.round((completedFolders / totalFolders) * 100) : 0;
 
-  const addCustomFolder = () => {
-    if (!newFolderName.trim()) return;
-    setFolders([...folders, { name: newFolderName.trim(), pinProtected: false, defaultPin: '1234' }]);
-    setNewFolderName('');
-  };
+  const remainingDays = useMemo(() => {
+    if (!room?.expires_at) return null;
+    const diff = new Date(room.expires_at).getTime() - Date.now();
+    return Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)));
+  }, [room?.expires_at]);
 
-  const toggleFolderPin = (idx) => {
-    const updated = [...folders];
-    updated[idx].pinProtected = !updated[idx].pinProtected;
-    if (updated[idx].pinProtected && !updated[idx].defaultPin) {
-      updated[idx].defaultPin = '1234';
-    }
-    setFolders(updated);
-  };
-
-  const updateFolderPin = (idx, val) => {
-    const updated = [...folders];
-    updated[idx].defaultPin = val.replace(/\D/g, '').slice(0, 6);
-    setFolders(updated);
-  };
-
-  const removeFolder = (idx) => {
-    setFolders(folders.filter((_, i) => i !== idx));
-  };
-
-  const handleLogoUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file || !user) return;
-    setUploadingLogo(true);
-
-    try {
-      const ext = file.name.split('.').pop()?.toLowerCase() || 'png';
-      const path = `${user.id}/logo_${Date.now()}.${ext}`;
-
-      const { error: uploadError } = await supabase.storage
-        .from('agency-logos')
-        .upload(path, file, { upsert: true });
-
-      if (uploadError) throw uploadError;
-
-      const { data: publicUrlData } = supabase.storage
-        .from('agency-logos')
-        .getPublicUrl(path);
-
-      setLogoUrl(publicUrlData.publicUrl);
-    } catch (err) {
-      alert('Errore caricamento logo: ' + err.message);
-    } finally {
-      setUploadingLogo(false);
-    }
-  };
-
-  const handleCreateRoom = async (e) => {
+  const handleUnlockFolder = (e) => {
     e.preventDefault();
-    if (!title.trim() || folders.length === 0) return;
-    setCreating(true);
-
-    try {
-      const token = generateToken(24);
-      const expiresAt = new Date();
-      expiresAt.setDate(expiresAt.getDate() + Number(days));
-
-      const { data: roomData, error: roomError } = await supabase
-        .from('rooms')
-        .insert({
-          owner_id: user.id,
-          title: title.trim(),
-          token,
-          expires_at: expiresAt.toISOString(),
-          agency_name: agencyName.trim() || user.user_metadata?.agency_name || 'Studio Professionale',
-          phone: phone.trim() || null,
-          email: email.trim() || null,
-          contact_person: contactPerson.trim() || null,
-          logo_url: logoUrl.trim() || null,
-        })
-        .select()
-        .single();
-
-      if (roomError) throw roomError;
-
-      const folderRows = folders.map((f, index) => ({
-        room_id: roomData.id,
-        name: f.name,
-        pin_protected: f.pinProtected,
-        pin_code: f.pinProtected ? f.defaultPin || '1234' : null,
-        sort_order: index,
-      }));
-
-      const { error: foldersError } = await supabase.from('folders').insert(folderRows);
-      if (foldersError) throw foldersError;
-
-      setShowModal(false);
-      setTitle('');
-      fetchRooms(user.id);
-    } catch (err) {
-      alert('Errore creazione stanza: ' + err.message);
-    } finally {
-      setCreating(false);
+    if (!selectedFolder) return;
+    if (
+      !selectedFolder.pin_code ||
+      pinInput.trim() === String(selectedFolder.pin_code).trim()
+    ) {
+      setUnlockedFolders((prev) => ({ ...prev, [selectedFolder.id]: true }));
+      setPinInput('');
+      setPinError('');
+      showToast(`Cartella "${selectedFolder.name}" sbloccata.`);
+    } else {
+      setPinError('PIN non valido.');
     }
   };
 
-  const handleDeleteRoom = async (roomId) => {
-    if (!confirm('Eliminare definitivamente questa stanza e tutti i documenti contenuti?')) return;
-    await supabase.from('rooms').delete().eq('id', roomId);
-    fetchRooms(user.id);
+  const handleFilesUpload = async (fileList) => {
+    const files = Array.from(fileList || []);
+    if (!files.length || !room || !selectedFolder) return;
+
+    if (!isFolderUnlocked(selectedFolder)) {
+      setPinError('Inserisci il PIN prima di caricare documenti.');
+      return;
+    }
+
+    setUploading(true);
+    setErrorMsg('');
+
+    try {
+      const wasEmpty = (selectedFolder.room_files || []).length === 0;
+
+      for (const file of files) {
+        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+        const storagePath = `${room.id}/${selectedFolder.id}/${Date.now()}-${safeName}`;
+
+        const { error: uploadError } = await supabase.storage
+          .from(STORAGE_BUCKET)
+          .upload(storagePath, file, { upsert: false });
+
+        if (uploadError) throw uploadError;
+
+        const { error: dbError } = await supabase.from('room_files').insert({
+          folder_id: selectedFolder.id,
+          file_name: file.name,
+          storage_path: storagePath,
+          file_size: file.size,
+          uploaded_by: role,
+        });
+
+        if (dbError) throw dbError;
+      }
+
+      await fetchRoomData();
+
+      if (wasEmpty && completedFolders + 1 === totalFolders && totalFolders > 0) {
+        showToast('Tutte le cartelle della pratica risultano ora complete.');
+      } else {
+        showToast(
+          files.length === 1
+            ? 'Documento caricato con successo.'
+            : `${files.length} documenti caricati con successo.`
+        );
+      }
+    } catch (err) {
+      setErrorMsg(err?.message || 'Errore durante il caricamento del file.');
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
   };
 
-  const copyLink = (token, id) => {
-    const url = `${window.location.origin}/stanza/${token}`;
-    navigator.clipboard.writeText(url);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
+  const handleDownloadFile = async (fileRecord) => {
+    try {
+      const { data, error } = await supabase.storage
+        .from(STORAGE_BUCKET)
+        .createSignedUrl(fileRecord.storage_path, 120);
+
+      if (error) throw error;
+      if (data?.signedUrl) {
+        window.open(data.signedUrl, '_blank', 'noopener,noreferrer');
+      }
+    } catch (err) {
+      setErrorMsg(err?.message || 'Impossibile generare il link di download.');
+    }
   };
 
-  const shareWhatsApp = (room) => {
-    const url = `${window.location.origin}/stanza/${room.token}`;
-    const text = `Buongiorno, qui trova la sua cartella riservata SafeRoom per caricare i documenti di "${room.title}":\n${url}\n\nNon serve registrarsi. Se ci sono cartelle protette da PIN, glielo invio a parte.`;
-    window.open(
-      `https://wa.me/?text=${encodeURIComponent(text)}`,
-      '_blank',
-      'noopener,noreferrer'
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopiedLink(true);
+      showToast('Link sicuro copiato negli appunti.');
+      window.setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      showToast('Copia manuale non riuscita.');
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 text-slate-600">
+        Caricamento stanza documentale...
+      </div>
     );
-  };
+  }
 
-  const handleLogout = async () => {
-    await supabase.auth.signOut();
-    navigate('/');
-  };
+  if (!room) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 text-center shadow-sm">
+          <h1 className="text-lg font-semibold text-slate-900 mb-2">
+            Stanza non disponibile
+          </h1>
+          <p className="text-sm text-slate-600">
+            {errorMsg || 'Controlla il link ricevuto.'}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
-  const getDaysRemaining = (expiresAt) => {
-    const diff = new Date(expiresAt) - new Date();
-    return Math.ceil(diff / (1000 * 60 * 60 * 24));
-  };
+  const currentFiles = selectedFolder?.room_files || [];
+  const currentUnlocked = isFolderUnlocked(selectedFolder);
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-10">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <ShieldCheck className="w-7 h-7 text-emerald-600" />
-            <span className="font-bold text-xl text-slate-900">SafeRoom</span>
-            <span className="hidden sm:inline-block text-xs bg-slate-100 text-slate-600 px-2.5 py-1 rounded-full font-medium">
-              {user?.user_metadata?.agency_name || user?.email}
-            </span>
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            {room.logo_url ? (
+              <img
+                src={room.logo_url}
+                alt={room.owner_name || room.title}
+                className="w-11 h-11 rounded-full object-cover border border-slate-200 shrink-0"
+              />
+            ) : (
+              <div className="w-11 h-11 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700 font-bold shrink-0">
+                {(room.title || 'SR').slice(0, 2).toUpperCase()}
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
+                {room.owner_name || 'SafeRoom'}
+              </div>
+              <h1 className="text-xl font-bold text-slate-900 truncate">
+                {room.title}
+              </h1>
+            </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setShowModal(true)}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold px-4 py-2 rounded-xl flex items-center gap-2 transition shadow-sm"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Nuova Pratica</span>
-            </button>
-            <button
-              onClick={handleLogout}
-              title="Esci"
-              className="p-2 text-slate-500 hover:text-slate-800 rounded-lg hover:bg-slate-100"
-            >
-              <LogOut className="w-5 h-5" />
-            </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+              <span>Stai operando come:</span>
+              <select
+                value={role}
+                onChange={(e) => {
+                  setRole(e.target.value);
+                  setPinError('');
+                }}
+                className="bg-transparent font-semibold text-slate-900 focus:outline-none"
+              >
+                <option value="Cliente">Cliente</option>
+                <option value="Consulente">Consulente</option>
+              </select>
+            </label>
+
+            {remainingDays !== null && (
+              <span className="text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full px-3 py-2">
+                Auto-rimozione tra {remainingDays} gg
+              </span>
+            )}
           </div>
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8">
-        <div className="mb-6">
-          <h1 className="text-2xl font-bold text-slate-900">Le tue Stanze Documentali</h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Condividi il link con clienti, broker e notai. Le cartelle con lucchetto richiedono il PIN scelto da te.
-          </p>
-        </div>
-
-        {loading ? (
-          <div className="text-center py-16 text-slate-500">Caricamento pratiche...</div>
-        ) : rooms.length === 0 ? (
-          <div className="bg-white border-2 border-dashed border-slate-300 rounded-2xl p-12 text-center">
-            <ShieldCheck className="w-12 h-12 text-slate-400 mx-auto mb-3" />
-            <h3 className="text-lg font-semibold text-slate-900">Nessuna pratica attiva</h3>
-            <p className="text-sm text-slate-500 max-w-md mx-auto mt-1">
-              Crea la tua prima stanza con cartelle preimpostate, impostazione PIN e cancellazione automatica a fine incarico.
-            </p>
-            <button
-              onClick={() => setShowModal(true)}
-              className="mt-5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold px-5 py-2.5 rounded-xl inline-flex items-center gap-2"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Crea la prima stanza</span>
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {rooms.map((room) => {
-              const daysLeft = getDaysRemaining(room.expires_at);
-              const isExpired = daysLeft <= 0;
-
-              const folderList = room.folders || [];
-              const totalFolders = folderList.length;
-              const completedFolders = folderList.filter((f) => {
-                const count = Array.isArray(f.room_files)
-                  ? f.room_files.length
-                  : Array.isArray(f.documents)
-                    ? f.documents.length
-                    : Number(f.file_count || 0);
-                return count > 0;
-              }).length;
-              const progressPct =
-                totalFolders > 0 ? Math.round((completedFolders / totalFolders) * 100) : 0;
-
-              return (
-                <div
-                  key={room.id}
-                  className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-start gap-3">
-                        {room.logo_url && (
-                          <img
-                            src={room.logo_url}
-                            alt={room.agency_name || 'Logo'}
-                            className="w-10 h-10 rounded-full object-contain border border-slate-200 bg-white p-0.5 shrink-0"
-                          />
-                        )}
-                        <div>
-                          <h3 className="font-bold text-lg text-slate-900">{room.title}</h3>
-                          <div className="flex items-center gap-2 mt-1 text-xs">
-                            <span
-                              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-medium ${
-                                isExpired
-                                  ? 'bg-red-100 text-red-700'
-                                  : 'bg-emerald-50 text-emerald-700'
-                              }`}
-                            >
-                              <Clock className="w-3.5 h-3.5" />
-                              {isExpired ? 'Scaduta' : `Scade tra ${daysLeft} giorni`}
-                            </span>
-                            <span className="text-slate-400">
-                              {totalFolders} cartelle
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <button
-                        onClick={() => handleDeleteRoom(room.id)}
-                        className="text-slate-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition"
-                        title="Elimina stanza"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    <div className="mt-4 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
-                      <div className="flex items-center justify-between text-xs font-medium text-slate-700 mb-1.5">
-                        <span>Checklist documenti</span>
-                        <span>
-                          {completedFolders} / {totalFolders} cartelle complete
-                        </span>
-                      </div>
-                      <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-emerald-500 transition-all duration-300"
-                          style={{ width: `${progressPct}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                      {folderList.map((f) => {
-                        const hasFiles =
-                          (Array.isArray(f.room_files) && f.room_files.length > 0) ||
-                          (Array.isArray(f.documents) && f.documents.length > 0) ||
-                          Number(f.file_count || 0) > 0;
-
-                        return (
-                          <span
-                            key={f.id}
-                            className={`text-xs px-2.5 py-1 rounded-lg border flex items-center gap-1 ${
-                              hasFiles
-                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                                : f.pin_protected
-                                  ? 'bg-amber-50 border-amber-200 text-amber-800'
-                                  : 'bg-slate-50 border-slate-200 text-slate-700'
-                            }`}
-                          >
-                            {hasFiles ? (
-                              <Check className="w-3 h-3 text-emerald-600" />
-                            ) : (
-                              f.pin_protected && <Lock className="w-3 h-3" />
-                            )}
-                            {f.name}
-                          </span>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="mt-6 pt-4 border-t border-slate-100 flex flex-wrap items-center gap-2">
-                    <button
-                      onClick={() => copyLink(room.token, room.id)}
-                      className="flex-1 min-w-[160px] bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 transition"
-                    >
-                      {copiedId === room.id ? (
-                        <>
-                          <Check className="w-4 h-4 text-emerald-400" />
-                          <span>Link Copiato!</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-4 h-4" />
-                          <span>Copia Link Condivisibile</span>
-                        </>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => shareWhatsApp(room)}
-                      className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 transition"
-                    >
-                      <span>WhatsApp</span>
-                    </button>
-
-                    <a
-                      href={`/stanza/${room.token}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="py-2.5 px-3 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1"
-                    >
-                      <span>Apri</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </main>
-
-      {showModal && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-xl">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-              <h2 className="text-xl font-bold text-slate-900">Crea Nuova Stanza Pratica</h2>
-              <button
-                onClick={() => setShowModal(false)}
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateRoom} className="mt-5 space-y-5">
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">
-                  Nome Pratica / Riferimento
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Es. Appartamento Via Roma 12 - Sig. Bianchi"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-semibold text-slate-700 mb-1">
-                    Modello Cartelle
-                  </label>
-                  <select
-                    value={templateKey}
-                    onChange={(e) => handleTemplateChange(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm"
-                  >
-                    {Object.entries(ROOM_TEMPLATES).map(([k, val]) => (
-                      <option key={k} value={k}>
-                        {val.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-sm font-semibold text-slate-700 mb-1">
-                    Durata Incarico (Auto-cancellazione)
-                  </label>
-                  <select
-                    value={days}
-                    onChange={(e) => setDays(Number(e.target.value))}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-sm"
-                  >
-                    <option value={15}>15 giorni (Rapido)</option>
-                    <option value={30}>30 giorni (1 mese)</option>
-                    <option value={90}>90 giorni (3 mesi)</option>
-                    <option value={180}>180 giorni (6 mesi)</option>
-                    <option value={365}>365 giorni (1 anno)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
-                <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                  Dati Agenzia (visibili nella barra laterale)
-                </p>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Nome Agenzia
-                    </label>
-                    <input
-                      type="text"
-                      value={agencyName}
-                      onChange={(e) => setAgencyName(e.target.value)}
-                      placeholder="Es. Milano Casa"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Consulente / Referente
-                    </label>
-                    <input
-                      type="text"
-                      value={contactPerson}
-                      onChange={(e) => setContactPerson(e.target.value)}
-                      placeholder="Es. Marco Ferrari"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Telefono
-                    </label>
-                    <input
-                      type="text"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="+39 02 1234567"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Email
-                    </label>
-                    <input
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="info@agenzia.it"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3 pt-1">
-                  {logoUrl ? (
-                    <img
-                      src={logoUrl}
-                      alt="Anteprima logo"
-                      className="w-11 h-11 rounded-full object-contain border border-slate-200 bg-white p-1 shrink-0"
-                    />
-                  ) : (
-                    <div className="w-11 h-11 rounded-full bg-white border border-slate-200 flex items-center justify-center text-slate-400 shrink-0">
-                      <ImagePlus className="w-5 h-5" />
-                    </div>
-                  )}
-                  <label className="flex-1 cursor-pointer border border-slate-300 hover:bg-white rounded-xl py-2 px-3 text-xs font-semibold text-slate-700 text-center bg-white/80">
-                    {uploadingLogo ? 'Caricamento logo...' : 'Carica logo agenzia (opzionale)'}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      disabled={uploadingLogo}
-                      onChange={handleLogoUpload}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-2">
-                  Cartelle della stanza e protezione PIN
-                </label>
-                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-                  {folders.map((folder, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-slate-200 bg-slate-50"
-                    >
-                      <span className="text-sm font-medium text-slate-800 truncate flex-1">
-                        {folder.name}
-                      </span>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => toggleFolderPin(idx)}
-                          className={`text-xs px-2.5 py-1 rounded-lg font-medium flex items-center gap-1 border transition ${
-                            folder.pinProtected
-                              ? 'bg-amber-100 border-amber-300 text-amber-800'
-                              : 'bg-white border-slate-200 text-slate-500'
-                          }`}
-                        >
-                          <Lock className="w-3 h-3" />
-                          <span>{folder.pinProtected ? 'PIN Attivo' : 'Aperta'}</span>
-                        </button>
-
-                        {folder.pinProtected && (
-                          <input
-                            type="text"
-                            value={folder.defaultPin}
-                            onChange={(e) => updateFolderPin(idx, e.target.value)}
-                            placeholder="PIN"
-                            className="w-16 px-2 py-1 text-xs font-mono text-center rounded-lg border border-amber-300 bg-white"
-                          />
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => removeFolder(idx)}
-                          className="text-slate-400 hover:text-red-600 p-1"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="mt-2.5 flex gap-2">
-                  <input
-                    type="text"
-                    placeholder="Aggiungi un'altra cartella..."
-                    value={newFolderName}
-                    onChange={(e) => setNewFolderName(e.target.value)}
-                    className="flex-1 px-3 py-2 text-sm rounded-xl border border-slate-300"
-                  />
-                  <button
-                    type="button"
-                    onClick={addCustomFolder}
-                    className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium flex items-center gap-1"
-                  >
-                    <FolderPlus className="w-4 h-4" />
-                    <span>Aggiungi</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="pt-4 border-t border-slate-100 flex justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setShowModal(false)}
-                  className="px-4 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-700"
-                >
-                  Annulla
-                </button>
-                <button
-                  type="submit"
-                  disabled={creating || uploadingLogo}
-                  className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold disabled:opacity-50"
-                >
-                  {creating ? 'Creazione...' : 'Genera Stanza e Link'}
-                </button>
-              </div>
-            </form>
+      {toastMsg && (
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-4">
+          <div className="bg-emerald-600 text-white text-sm font-medium px-4 py-2.5 rounded-xl shadow-sm">
+            {toastMsg}
           </div>
         </div>
       )}
+
+      {errorMsg && (
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-4">
+          <div className="bg-rose-50 border border-rose-200 text-rose-700 text-sm px-4 py-2.5 rounded-xl">
+            {errorMsg}
+          </div>
+        </div>
+      )}
+
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+        <div className="lg:col-span-2 space-y-5">
+          <section className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-sm">
+            <div className="flex items-center justify-between gap-3 text-sm font-semibold text-slate-800 mb-2">
+              <span>Avanzamento pratica</span>
+              <span className="text-emerald-700">
+                {completedFolders} / {totalFolders} cartelle caricate ({progressPct}%)
+              </span>
+            </div>
+            <div className="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-emerald-500 transition-all duration-300"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+          </section>
+
+          <section>
+            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3">
+              Seleziona una cartella per caricare o consultare i documenti
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+              {folders.map((folder) => {
+                const fileCount = Array.isArray(folder.room_files)
+                  ? folder.room_files.length
+                  : 0;
+                const isComplete = fileCount > 0;
+                const isSelected = folder.id === selectedFolderId;
+
+                return (
+                  <button
+                    key={folder.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedFolderId(folder.id);
+                      setPinInput('');
+                      setPinError('');
+                    }}
+                    className={`text-left p-4 rounded-2xl border transition-all ${
+                      isSelected
+                        ? 'bg-emerald-50/50 border-emerald-500 ring-2 ring-emerald-500/20'
+                        : 'bg-white border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span
+                        className={`text-lg leading-none ${
+                          isComplete ? 'text-emerald-600' : 'text-amber-500'
+                        }`}
+                      >
+                        {isComplete ? '✓' : '📁'}
+                      </span>
+
+                      <div className="flex items-center gap-1.5">
+                        {isComplete && (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                            {fileCount} {fileCount === 1 ? 'file' : 'file'}
+                          </span>
+                        )}
+                        {folder.pin_protected ? (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                            PIN
+                          </span>
+                        ) : (
+                          <span className="text-[11px] font-medium text-slate-400">
+                            Aperta
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="text-sm font-semibold text-slate-900 leading-snug">
+                      {folder.name}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {selectedFolder && (
+            <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-5">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  {selectedFolder.name}
+                </h2>
+                <p className="text-sm text-slate-500">
+                  Trascina i file qui sotto oppure clicca per selezionarli dal dispositivo
+                </p>
+              </div>
+
+              {!currentUnlocked ? (
+                <form
+                  onSubmit={handleUnlockFolder}
+                  className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-3"
+                >
+                  <div className="text-sm font-semibold text-amber-900">
+                    Cartella protetta da PIN
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="password"
+                      value={pinInput}
+                      onChange={(e) => setPinInput(e.target.value)}
+                      placeholder="Inserisci il PIN della cartella"
+                      className="flex-1 bg-white border border-amber-300 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400"
+                    />
+                    <button
+                      type="submit"
+                      className="px-4 py-2 rounded-xl bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700"
+                    >
+                      Sblocca
+                    </button>
+                  </div>
+                  {pinError && (
+                    <p className="text-xs text-rose-600 font-medium">{pinError}</p>
+                  )}
+                </form>
+              ) : (
+                <>
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDragging(true);
+                    }}
+                    onDragLeave={() => setIsDragging(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setIsDragging(false);
+                      handleFilesUpload(e.dataTransfer.files);
+                    }}
+                    onClick={() => !uploading && fileInputRef.current?.click()}
+                    className={`border-2 border-dashed rounded-2xl p-8 text-center cursor-pointer transition-colors ${
+                      isDragging
+                        ? 'border-emerald-500 bg-emerald-50'
+                        : 'border-slate-300 bg-slate-50/60 hover:border-emerald-400'
+                    }`}
+                  >
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      className="hidden"
+                      onChange={(e) => handleFilesUpload(e.target.files)}
+                    />
+                    <div className="text-2xl mb-2">☁️</div>
+                    <div className="text-sm font-semibold text-slate-800">
+                      {uploading
+                        ? 'Caricamento in corso...'
+                        : 'Trascina qui PDF, foto o documenti oppure clicca per sfogliare'}
+                    </div>
+                    <div className="text-xs text-slate-500 mt-1">
+                      Verrà registrato come caricato da: <strong>{role}</strong>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-3">
+                      Documenti presenti ({currentFiles.length})
+                    </div>
+
+                    {currentFiles.length === 0 ? (
+                      <div className="text-sm text-slate-400 py-4 text-center border border-slate-100 rounded-xl">
+                        Nessun documento caricato in questa cartella.
+                      </div>
+                    ) : (
+                      <ul className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                        {currentFiles.map((file) => (
+                          <li
+                            key={file.id}
+                            className="p-3.5 bg-white flex items-center justify-between gap-4"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-sm font-semibold text-slate-900 truncate">
+                                {file.file_name}
+                              </div>
+                              <div className="text-xs text-slate-500">
+                                Caricato da <strong>{file.uploaded_by || 'Cliente'}</strong>
+                                {file.created_at
+                                  ? ` • ${formatDate(file.created_at)}`
+                                  : ''}
+                                {file.file_size
+                                  ? ` • ${formatBytes(file.file_size)}`
+                                  : ''}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleDownloadFile(file)}
+                              className="shrink-0 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                            >
+                              Scarica
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </>
+              )}
+            </section>
+          )}
+        </div>
+
+        <aside className="space-y-5">
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
+            <div className="flex items-center gap-3">
+              {room.logo_url ? (
+                <img
+                  src={room.logo_url}
+                  alt={room.owner_name || room.title}
+                  className="w-12 h-12 rounded-full object-cover border border-slate-200"
+                />
+              ) : (
+                <div className="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center font-bold text-slate-700">
+                  {(room.owner_name || 'SR').slice(0, 2).toUpperCase()}
+                </div>
+              )}
+              <div>
+                <div className="font-bold text-slate-900">
+                  {room.owner_name || room.title}
+                </div>
+                {room.consultant_name && (
+                  <div className="text-xs text-slate-500">
+                    Consulente: <strong>{room.consultant_name}</strong>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {room.owner_phone && (
+              <div className="text-sm text-slate-600">📞 {room.owner_phone}</div>
+            )}
+            {room.owner_email && (
+              <div className="text-sm text-slate-600 break-all">
+                ✉️ {room.owner_email}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
+            <div className="text-sm font-bold text-slate-900">Condividi Stanza</div>
+            <button
+              type="button"
+              onClick={handleCopyLink}
+              className="w-full py-2.5 px-4 rounded-xl border border-slate-300 text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors"
+            >
+              {copiedLink ? '✓ Link Copiato' : 'Copia Link Sicuro'}
+            </button>
+            <div className="text-xs text-slate-500 space-y-1.5 pt-1 border-t border-slate-100">
+              <div>• Protezione PIN cartelle: Attiva</div>
+              {remainingDays !== null && (
+                <div>• Scadenza tra {remainingDays} giorni</div>
+              )}
+            </div>
+          </div>
+
+          <div className="text-xs text-slate-400 px-1">
+            Conformità GDPR • Scadenza automatica • Powered by SafeRoom
+          </div>
+        </aside>
+      </main>
     </div>
   );
 }
