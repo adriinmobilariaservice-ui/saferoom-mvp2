@@ -4,6 +4,9 @@ import { supabase } from '../lib/supabase';
 
 const STORAGE_BUCKET = 'documenti';
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 function formatBytes(bytes) {
   if (!bytes && bytes !== 0) return '';
   if (bytes < 1024) return `${bytes} B`;
@@ -63,10 +66,21 @@ export default function PublicRoomPage() {
     setErrorMsg('');
 
     try {
+      const isUuid = UUID_REGEX.test(String(slugOrId).trim());
+
+      if (!isUuid) {
+        setErrorMsg(
+          `Codice stanza "${slugOrId}" non in formato UUID. Controlla il link o verifica come viene salvato il codice nella tabella rooms.`
+        );
+        setRoom(null);
+        setFolders([]);
+        return;
+      }
+
       const { data, error } = await supabase
         .from('rooms')
         .select('*, folders(*, room_files(*))')
-        .eq('id', slugOrId)
+        .eq('id', String(slugOrId).trim())
         .maybeSingle();
 
       if (error) throw error;
