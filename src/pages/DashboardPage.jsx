@@ -56,7 +56,7 @@ export default function DashboardPage() {
     setLoading(true);
     const { data, error } = await supabase
       .from('rooms')
-      .select('*, folders(id, name, pin_protected)')
+      .select('*, folders(id, name, pin_protected, documents(id))')
       .eq('owner_id', userId)
       .order('created_at', { ascending: false });
 
@@ -269,6 +269,19 @@ export default function DashboardPage() {
               const daysLeft = getDaysRemaining(room.expires_at);
               const isExpired = daysLeft <= 0;
 
+              const folderList = room.folders || [];
+              const totalFolders = folderList.length;
+              const completedFolders = folderList.filter((f) => {
+                const count = Array.isArray(f.documents)
+                  ? f.documents.length
+                  : Array.isArray(f.files)
+                    ? f.files.length
+                    : Number(f.file_count || 0);
+                return count > 0;
+              }).length;
+              const progressPct =
+                totalFolders > 0 ? Math.round((completedFolders / totalFolders) * 100) : 0;
+
               return (
                 <div
                   key={room.id}
@@ -295,69 +308,22 @@ export default function DashboardPage() {
                               }`}
                             >
                               <Clock className="w-3.5 h-3.5" />
-                              {isExpired ? 'Scaduta' : `Scade tra ${daysLeft} giorni`}
-                            </span>
-                            <span className="text-slate-400">
-                              {room.folders?.length || 0} cartelle
-                            </span>
-                          </div>
-                        </div>
+                              {isExpired ? 'Scaduta' : `Scade tra ${daysLeft} giorni`} </span> <span className="text-slate-400"> {totalFolders} cartelle </span> </div> </div> </div>  <button onClick={() => handleDeleteRoom(room.id)} className="text-slate-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition" title="Elimina stanza" > <Trash2 className="w-4 h-4" /> </button> </div>  <div className="mt-4 p-3 rounded-xl bg-slate-50 border border-slate-200/80"> <div className="flex items-center justify-between text-xs font-medium text-slate-700 mb-1.5"> <span>Checklist documenti</span> <span> {completedFolders} / {totalFolders} cartelle complete </span> </div> <div className="w-full h-2 bg-slate-200 rounded-full overflow-hidden"> <div className="h-full bg-emerald-500 transition-all duration-300" style={{ width: `${progressPct}%` }}
+                        />
                       </div>
-
-                      <button
-                        onClick={() => handleDeleteRoom(room.id)}
-                        className="text-slate-400 hover:text-red-600 p-1.5 rounded-lg hover:bg-red-50 transition"
-                        title="Elimina stanza"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
                     </div>
 
-                    <div className="mt-4 flex flex-wrap gap-1.5">
-                      {room.folders?.map((f) => (
-                        <span
-                          key={f.id}
-                          className={`text-xs px-2.5 py-1 rounded-lg border flex items-center gap-1 ${
-                            f.pin_protected
-                              ? 'bg-amber-50 border-amber-200 text-amber-800'
-                              : 'bg-slate-50 border-slate-200 text-slate-700'
-                          }`}
-                        >
-                          {f.pin_protected && <Lock className="w-3 h-3" />}
-                          {f.name}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {folderList.map((f) => {
+                        const hasFiles =
+                          (Array.isArray(f.documents) && f.documents.length > 0) ||
+                          (Array.isArray(f.files) && f.files.length > 0) ||
+                          Number(f.file_count || 0) > 0;
 
-                  <div className="mt-6 pt-4 border-t border-slate-100 flex flex-wrap items-center gap-2">
-                    <button
-                      onClick={() => copyLink(room.token, room.id)}
-                      className="flex-1 min-w-[160px] bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 transition"
-                    >
-                      {copiedId === room.id ? (
-                        <>
-                          <Check className="w-4 h-4 text-emerald-400" />
-                          <span>Link Copiato!</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-4 h-4" />
-                          <span>Copia Link Condivisibile</span>
-                        </>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => shareWhatsApp(room)}
-                      className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 transition"
-                    >
-                      <span>WhatsApp</span>
-                    </button>
-
-                    <a
-                      href={`/stanza/${room.token}`}
+                        return (
+                          <span
+                            key={f.id}
+                            className={`text-xs px-2.5 py-1 rounded-lg border flex items-center gap-1 ${ hasFiles ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : f.pin_protected ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-slate-50 border-slate-200 text-slate-700' }`} > {hasFiles ? ( <Check className="w-3 h-3 text-emerald-600" /> ) : ( f.pin_protected && <Lock className="w-3 h-3" /> )} {f.name} </span> ); })} </div> </div>  <div className="mt-6 pt-4 border-t border-slate-100 flex flex-wrap items-center gap-2"> <button onClick={() => copyLink(room.token, room.id)} className="flex-1 min-w-[160px] bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 transition" > {copiedId === room.id ? ( <> <Check className="w-4 h-4 text-emerald-400" /> <span>Link Copiato!</span> </> ) : ( <> <Copy className="w-4 h-4" /> <span>Copia Link Condivisibile</span> </> )} </button>  <button type="button" onClick={() => shareWhatsApp(room)} className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 transition" > <span>WhatsApp</span> </button>  <a href={`/stanza/${room.token}`}
                       target="_blank"
                       rel="noreferrer"
                       className="py-2.5 px-3 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1"
