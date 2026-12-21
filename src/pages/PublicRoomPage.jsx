@@ -48,7 +48,6 @@ export default function PublicRoomPage() {
   const [room, setRoom] = useState(null);
   const [folders, setFolders] = useState([]);
   const [selectedFolderId, setSelectedFolderId] = useState(null);
-  const [role, setRole] = useState('Cliente');
   const [unlockedFolders, setUnlockedFolders] = useState({});
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
@@ -164,10 +163,10 @@ export default function PublicRoomPage() {
   const isFolderUnlocked = useCallback(
     (folder) => {
       if (!folder) return false;
-      if (!folder.pin_protected || role === 'Consulente') return true;
+      if (!folder.pin_protected) return true;
       return Boolean(unlockedFolders[folder.id]);
     },
-    [role, unlockedFolders]
+    [unlockedFolders]
   );
 
   const totalFolders = folders.length;
@@ -336,21 +335,6 @@ export default function PublicRoomPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
-              <span>Stai operando come:</span>
-              <select
-                value={role}
-                onChange={(e) => {
-                  setRole(e.target.value);
-                  setPinError('');
-                }}
-                className="bg-transparent font-semibold text-slate-900 focus:outline-none"
-              >
-                <option value="Cliente">Cliente</option>
-                <option value="Consulente">Consulente</option>
-              </select>
-            </label>
-
             {remainingDays !== null && (
               <span className="text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full px-3 py-2">
                 Auto-rimozione tra {remainingDays} gg
