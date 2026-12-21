@@ -8,9 +8,9 @@ const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const CODE_COLUMNS = [
+  'token',
   'share_code',
   'code',
-  'token',
   'short_id',
   'public_id',
   'room_code',
@@ -305,6 +305,15 @@ export default function PublicRoomPage() {
     );
   }
 
+  const agencyLabel =
+    room.agency_name ||
+    room.company_name ||
+    room.owner_name ||
+    'SafeRoom';
+  const consultantLabel = room.consultant_name || room.agent_name || '';
+  const phoneLabel = room.owner_phone || room.agency_phone || room.phone || '';
+  const emailLabel = room.owner_email || room.agency_email || room.email || '';
+
   const currentFiles = selectedFolder?.room_files || [];
   const currentUnlocked = isFolderUnlocked(selectedFolder);
 
@@ -316,7 +325,7 @@ export default function PublicRoomPage() {
             {room.logo_url ? (
               <img
                 src={room.logo_url}
-                alt={room.owner_name || room.title}
+                alt={agencyLabel}
                 className="w-11 h-11 rounded-full object-cover border border-slate-200 shrink-0"
               />
             ) : (
@@ -326,7 +335,7 @@ export default function PublicRoomPage() {
             )}
             <div className="min-w-0">
               <div className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
-                {room.owner_name || 'SafeRoom'}
+                {agencyLabel}
               </div>
               <h1 className="text-xl font-bold text-slate-900 truncate">
                 {room.title}
@@ -568,32 +577,30 @@ export default function PublicRoomPage() {
               {room.logo_url ? (
                 <img
                   src={room.logo_url}
-                  alt={room.owner_name || room.title}
+                  alt={agencyLabel}
                   className="w-12 h-12 rounded-full object-cover border border-slate-200"
                 />
               ) : (
                 <div className="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center font-bold text-slate-700">
-                  {(room.owner_name || 'SR').slice(0, 2).toUpperCase()}
+                  {agencyLabel.slice(0, 2).toUpperCase()}
                 </div>
               )}
               <div>
-                <div className="font-bold text-slate-900">
-                  {room.owner_name || room.title}
-                </div>
-                {room.consultant_name && (
+                <div className="font-bold text-slate-900">{agencyLabel}</div>
+                {consultantLabel && (
                   <div className="text-xs text-slate-500">
-                    Consulente: <strong>{room.consultant_name}</strong>
+                    Consulente: <strong>{consultantLabel}</strong>
                   </div>
                 )}
               </div>
             </div>
 
-            {room.owner_phone && (
-              <div className="text-sm text-slate-600">📞 {room.owner_phone}</div>
+            {phoneLabel && (
+              <div className="text-sm text-slate-600">📞 {phoneLabel}</div>
             )}
-            {room.owner_email && (
+            {emailLabel && (
               <div className="text-sm text-slate-600 break-all">
-                ✉️ {room.owner_email}
+                ✉️ {emailLabel}
               </div>
             )}
           </div>
