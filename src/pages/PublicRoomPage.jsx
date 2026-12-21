@@ -63,34 +63,9 @@ export default function PublicRoomPage() {
     setErrorMsg('');
 
     try {
-      const selectFields = `
-        id,
-        title,
-        owner_name,
-        owner_phone,
-        owner_email,
-        consultant_name,
-        logo_url,
-        expires_at,
-        folders (
-          id,
-          name,
-          pin_protected,
-          pin_code,
-          room_files (
-            id,
-            folder_id,
-            file_name,
-            storage_path,
-            file_size,
-            created_at
-          )
-        )
-      `;
-
       const { data, error } = await supabase
         .from('rooms')
-        .select(selectFields)
+        .select('*, folders(*, room_files(*))')
         .eq('id', slugOrId)
         .maybeSingle();
 
@@ -102,9 +77,12 @@ export default function PublicRoomPage() {
         return;
       }
 
-      const sortedFolders = [...(data.folders || [])].sort((a, b) =>
-        String(a.name || '').localeCompare(String(b.name || ''), 'it')
-      );
+      const sortedFolders = [...(data.folders || [])].sort((a, b) => {
+        if (a.position != null && b.position != null) {
+          return a.position - b.position;
+        }
+        return String(a.name || '').localeCompare(String(b.name || ''), 'it');
+      });
 
       setRoom(data);
       setFolders(sortedFolders);
