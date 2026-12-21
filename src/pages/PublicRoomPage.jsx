@@ -7,6 +7,16 @@ const STORAGE_BUCKET = 'documenti';
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+const CODE_COLUMNS = [
+  'share_code',
+  'code',
+  'token',
+  'short_id',
+  'public_id',
+  'room_code',
+  'slug',
+];
+
 function formatBytes(bytes) {
   if (!bytes && bytes !== 0) return '';
   if (bytes < 1024) return `${bytes} B`;
@@ -66,39 +76,69 @@ export default function PublicRoomPage() {
     setErrorMsg('');
 
     try {
-      const isUuid = UUID_REGEX.test(String(slugOrId).trim());
+      const value = String(slugOrId).trim();
+      let foundRoom = null;
+      let lastError = null;
 
-      if (!isUuid) {
+      if (UUID_REGEX.test(value)) {
+        const { data, error } = await supabase
+          .from('rooms')
+          .select('*, folders(*, room_files(*))')
+          .eq('id', value)
+          .maybeSingle();
+
+        if (error) {
+          lastError = error;
+        } else if (data) {
+          foundRoom = data;
+        }
+      }
+
+      if (!foundRoom) {
+        for (const col of CODE_COLUMNS) {
+          const { data, error } = await supabase
+            .from('rooms')
+            .select('*, folders(*, room_files(*))')
+            .eq(col, value)
+            .maybeSingle();
+
+          if (error) {
+            const msg = String(error.message || '').toLowerCase();
+            if (error.code === '42703' || msg.includes('does not exist')) {
+              continue;
+            }
+            lastError = error;
+            break;
+          }
+
+          if (data) {
+            foundRoom = data;
+            break;
+          }
+        }
+      }
+
+      if (!foundRoom && lastError) {
+        throw lastError;
+      }
+
+      if (!foundRoom) {
         setErrorMsg(
-          `Codice stanza "${slugOrId}" non in formato UUID. Controlla il link o verifica come viene salvato il codice nella tabella rooms.`
+          `Stanza non trovata per il codice "${value}". Verifica la colonna del codice in Supabase (rooms).`
         );
         setRoom(null);
         setFolders([]);
         return;
       }
 
-      const { data, error } = await supabase
-        .from('rooms')
-        .select('*, folders(*, room_files(*))')
-        .eq('id', String(slugOrId).trim())
-        .maybeSingle();
-
-      if (error) throw error;
-      if (!data) {
-        setErrorMsg('Stanza non trovata o non più disponibile.');
-        setRoom(null);
-        setFolders([]);
-        return;
-      }
-
-      const sortedFolders = [...(data.folders || [])].sort((a, b) => {
+      const sortedFolders = [...(foundRoom.folders || [])].sort((a, b) => {
         if (a.position != null && b.position != null) {
           return a.position - b.position;
         }
         return String(a.name || '').localeCompare(String(b.name || ''), 'it');
       });
 
-      setRoom(data);
+      setRoom(foundRoom);
       setFolders(sortedFolders);
       setSelectedFolderId((prev) =>
         prev && sortedFolders.some((f) => f.id === prev)
