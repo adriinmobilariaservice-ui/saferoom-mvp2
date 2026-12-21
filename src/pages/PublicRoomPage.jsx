@@ -22,13 +22,14 @@ function formatDate(iso) {
 
 export default function PublicRoomPage() {
   const params = useParams();
-const slugOrId =
-  params.slugOrId ||
-  params.slug ||
-  params.id ||
-  params.token ||
-  params.roomId ||
-  Object.values(params)[0];
+  const slugOrId =
+    params.slugOrId ||
+    params.slug ||
+    params.id ||
+    params.token ||
+    params.roomId ||
+    Object.values(params)[0];
+
   const fileInputRef = useRef(null);
 
   const [room, setRoom] = useState(null);
@@ -57,6 +58,7 @@ const slugOrId =
       setLoading(false);
       return;
     }
+
     setLoading(true);
     setErrorMsg('');
 
@@ -83,7 +85,6 @@ const slugOrId =
             file_name,
             storage_path,
             file_size,
-            uploaded_by,
             created_at
           )
         )
@@ -212,7 +213,6 @@ const slugOrId =
           file_name: file.name,
           storage_path: storagePath,
           file_size: file.size,
-          uploaded_by: role,
         });
 
         if (dbError) throw dbError;
@@ -508,9 +508,6 @@ const slugOrId =
                         ? 'Caricamento in corso...'
                         : 'Trascina qui PDF, foto o documenti oppure clicca per sfogliare'}
                     </div>
-                    <div className="text-xs text-slate-500 mt-1">
-                      Verrà registrato come caricato da: <strong>{role}</strong>
-                    </div>
                   </div>
 
                   <div>
@@ -534,12 +531,12 @@ const slugOrId =
                                 {file.file_name}
                               </div>
                               <div className="text-xs text-slate-500">
-                                Caricato da <strong>{file.uploaded_by || 'Cliente'}</strong>
                                 {file.created_at
-                                  ? ` • ${formatDate(file.created_at)}`
+                                  ? formatDate(file.created_at)
                                   : ''}
+                                {file.created_at && file.file_size ? ' • ' : ''}
                                 {file.file_size
-                                  ? ` • ${formatBytes(file.file_size)}`
+                                  ? formatBytes(file.file_size)
                                   : ''}
                               </div>
                             </div>
