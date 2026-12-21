@@ -21,7 +21,14 @@ function formatDate(iso) {
 }
 
 export default function PublicRoomPage() {
-  const { slugOrId } = useParams();
+  const params = useParams();
+const slugOrId =
+  params.slugOrId ||
+  params.slug ||
+  params.id ||
+  params.token ||
+  params.roomId ||
+  Object.values(params)[0];
   const fileInputRef = useRef(null);
 
   const [room, setRoom] = useState(null);
@@ -45,7 +52,11 @@ export default function PublicRoomPage() {
   }, []);
 
   const fetchRoomData = useCallback(async () => {
-    if (!slugOrId) return;
+    if (!slugOrId) {
+      setErrorMsg('Link non valido: parametro stanza mancante.');
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setErrorMsg('');
 
