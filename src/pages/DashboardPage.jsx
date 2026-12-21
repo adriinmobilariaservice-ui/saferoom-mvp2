@@ -187,6 +187,16 @@ export default function DashboardPage() {
     setTimeout(() => setCopiedId(null), 2000);
   };
 
+  const shareWhatsApp = (room) => {
+    const url = `${window.location.origin}/stanza/${room.token}`;
+    const text = `Buongiorno, qui trova la sua cartella riservata SafeRoom per caricare i documenti di "${room.title}":\n${url}\n\nNon serve registrarsi. Se ci sono cartelle protette da PIN, glielo invio a parte.`;
+    window.open(
+      `https://wa.me/?text=${encodeURIComponent(text)}`,
+      '_blank',
+      'noopener,noreferrer'
+    );
+  };
+
   const handleLogout = async () => {
     await supabase.auth.signOut();
     navigate('/');
@@ -320,10 +330,10 @@ export default function DashboardPage() {
                     </div>
                   </div>
 
-                  <div className="mt-6 pt-4 border-t border-slate-100 flex items-center gap-2">
+                  <div className="mt-6 pt-4 border-t border-slate-100 flex flex-wrap items-center gap-2">
                     <button
                       onClick={() => copyLink(room.token, room.id)}
-                      className="flex-1 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 transition"
+                      className="flex-1 min-w-[160px] bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 transition"
                     >
                       {copiedId === room.id ? (
                         <>
@@ -337,6 +347,15 @@ export default function DashboardPage() {
                         </>
                       )}
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => shareWhatsApp(room)}
+                      className="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1.5 transition"
+                    >
+                      <span>WhatsApp</span>
+                    </button>
+
                     <a
                       href={`/stanza/${room.token}`}
                       target="_blank"
