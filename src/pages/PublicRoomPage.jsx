@@ -78,7 +78,6 @@ export default function PublicRoomPage() {
           name,
           pin_protected,
           pin_code,
-          position,
           room_files (
             id,
             folder_id,
@@ -114,8 +113,8 @@ export default function PublicRoomPage() {
         return;
       }
 
-      const sortedFolders = [...(data.folders || [])].sort(
-        (a, b) => (a.position ?? 0) - (b.position ?? 0)
+      const sortedFolders = [...(data.folders || [])].sort((a, b) =>
+        String(a.name || '').localeCompare(String(b.name || ''), 'it')
       );
 
       setRoom(data);
