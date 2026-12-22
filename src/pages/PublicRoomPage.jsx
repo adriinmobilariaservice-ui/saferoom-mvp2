@@ -333,7 +333,7 @@ export default function PublicRoomPage() {
   const currentUnlocked = isFolderUnlocked(selectedFolder);
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
@@ -369,7 +369,7 @@ export default function PublicRoomPage() {
       </header>
 
       {toastMsg && (
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-4">
+        <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 pt-4">
           <div className="bg-emerald-600 text-white text-sm font-medium px-4 py-2.5 rounded-xl shadow-sm">
             {toastMsg}
           </div>
@@ -377,14 +377,14 @@ export default function PublicRoomPage() {
       )}
 
       {errorMsg && (
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-4">
+        <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 pt-4">
           <div className="bg-rose-50 border border-rose-200 text-rose-700 text-sm px-4 py-2.5 rounded-xl">
             {errorMsg}
           </div>
         </div>
       )}
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+      <main className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-3 gap-6 items-start flex-1">
         <div className="lg:col-span-2 space-y-5">
           <section className="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-sm">
             <div className="flex items-center justify-between gap-3 text-sm font-semibold text-slate-800 mb-2">
@@ -643,6 +643,28 @@ export default function PublicRoomPage() {
           </div>
         </aside>
       </main>
+
+      <footer className="bg-white border-t border-slate-200 mt-10">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-3">
+          <span>© {new Date().getFullYear()} SafeRoom</span>
+          <nav className="flex items-center gap-4">
+            <a
+              href="https://www.iubenda.com/privacy-policy/10319772"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-slate-800 hover:underline"
+            >
+              Privacy e Cookie Policy
+            </a>
+            <a
+              href="/termini"
+              className="hover:text-slate-800 hover:underline"
+            >
+              Termini di Servizio
+            </a>
+          </nav>
+        </div>
+      </footer>
     </div>
   );
 }
