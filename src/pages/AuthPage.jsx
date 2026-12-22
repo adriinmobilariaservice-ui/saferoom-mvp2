@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { ShieldCheck, Lock, Clock, FolderKanban, ArrowRight } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -195,6 +195,23 @@ export default function AuthPage() {
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
+
+          <footer className="mt-6 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span>© {new Date().getFullYear()} SafeRoom</span>
+            <nav className="flex items-center gap-3">
+              <a
+                href="https://www.iubenda.com/privacy-policy/10319772"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hover:text-slate-800 hover:underline"
+              >
+                Privacy e Cookie Policy
+              </a>
+              <Link to="/termini" className="hover:text-slate-800 hover:underline">
+                Termini di Servizio
+              </Link>
+            </nav>
+          </footer>
         </div>
       </div>
     </div>
