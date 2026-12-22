@@ -51,6 +51,7 @@ export default function PublicRoomPage() {
   const [unlockedFolders, setUnlockedFolders] = useState({});
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
+  const [verifyingPin, setVerifyingPin] = useState(false);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -186,19 +187,33 @@ export default function PublicRoomPage() {
     return Math.max(0, Math.ceil(diff / (1000 * 60 * 60 * 24)));
   }, [room?.expires_at]);
 
-  const handleUnlockFolder = (e) => {
+  const handleUnlockFolder = async (e) => {
     e.preventDefault();
-    if (!selectedFolder) return;
-    if (
-      !selectedFolder.pin_code ||
-      pinInput.trim() === String(selectedFolder.pin_code).trim()
-    ) {
-      setUnlockedFolders((prev) => ({ ...prev, [selectedFolder.id]: true }));
-      setPinInput('');
-      setPinError('');
-      showToast(`Cartella "${selectedFolder.name}" sbloccata.`);
-    } else {
-      setPinError('PIN non valido.');
+    if (!selectedFolder || verifyingPin) return;
+
+    setVerifyingPin(true);
+    setPinError('');
+
+    try {
+      const { data, error } = await supabase.rpc('verify_folder_pin', {
+        p_folder_id: selectedFolder.id,
+        p_pin: pinInput.trim(),
+      });
+
+      if (error) throw error;
+
+      if (data === true) {
+        setUnlockedFolders((prev) => ({ ...prev, [selectedFolder.id]: true }));
+        setPinInput('');
+        setPinError('');
+        showToast(`Cartella "${selectedFolder.name}" sbloccata.`);
+      } else {
+        setPinError('PIN non valido.');
+      }
+    } catch (err) {
+      setPinError(err?.message || 'Errore durante la verifica del PIN.');
+    } finally {
+      setVerifyingPin(false);
     }
   };
 
@@ -479,9 +494,10 @@ export default function PublicRoomPage() {
                     />
                     <button
                       type="submit"
-                      className="px-4 py-2 rounded-xl bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700"
+                      disabled={verifyingPin}
+                      className="px-4 py-2 rounded-xl bg-amber-600 text-white text-sm font-semibold hover:bg-amber-700 disabled:opacity-60"
                     >
-                      Sblocca
+                      {verifyingPin ? 'Verifica...' : 'Sblocca'}
                     </button>
                   </div>
                   {pinError && (
